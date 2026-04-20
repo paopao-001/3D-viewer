@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Scene Viewer</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            background: rgba(20, 20, 30, 0.7);
+            padding: 10px 20px;
+            border-radius: 30px;
+            backdrop-filter: blur(5px);
+            z-index: 100;
+            pointer-events: none;
+            font-size: 14px;
+            border-left: 4px solid #ffaa00;
+        }
+
+        #instruction {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.6);
+            background: rgba(0, 0, 0, 0.3);
+            padding: 6px 15px;
+            border-radius: 20px;
+            font-size: 13px;
+            backdrop-filter: blur(3px);
+            z-index: 100;
+            pointer-events: none;
+        }
+
+        #file-zone {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            z-index: 300;
+            display: flex;
+            gap: 10px;
+            background: rgba(20, 20, 30, 0.8);
+            padding: 8px 16px;
+            border-radius: 40px;
+            backdrop-filter: blur(5px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            pointer-events: auto;
+        }
+
+        #file-input {
+            display: none;
+        }
+
+        .file-label {
+            color: white;
+            background: #3a6ea5;
+            padding: 6px 18px;
+            border-radius: 30px;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.2s;
+            border: none;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+        }
+
+            .file-label:hover {
+                background: #4d8cd4;
+            }
+
+        #status-badge {
+            color: #aaa;
+            font-size: 13px;
+            display: flex;
+            align-items: center;
+            padding: 0 8px;
+        }
+
+        .loading-bar {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 260px;
+            text-align: center;
+            color: white;
+            background: rgba(0,0,0,0.6);
+            padding: 12px 20px;
+            border-radius: 40px;
+            backdrop-filter: blur(8px);
+            z-index: 200;
+            transition: opacity 0.4s;
+            pointer-events: none;
+            font-size: 15px;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+    </style>
+
+    <!-- Import maps for Three.js and addons -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.128.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.128.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+    <div id="info">No model loaded. Click 'Choose File' to start.</div>
+    <div id="instruction">Drag to rotate · Scroll to zoom</div>
+
+    <div id="file-zone">
+        <span id="status-badge">Ready</span>
+        <label for="file-input" class="file-label">Choose GLB File</label>
+        <input type="file" id="file-input" accept=".glb,.gltf">
+    </div>
+
+    <div id="loading-status" class="loading-bar">Waiting for file...</div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+        // --- Setup Scene, Camera, Renderer ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x111122);
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(8, 6, 12);
+        camera.lookAt(0, 1, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // --- Controls ---
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 1.8;
+        controls.enableZoom = true;
+        controls.enablePan = true;
+        controls.target.set(0, 1.5, 0);
+        controls.maxPolarAngle = Math.PI / 1.8;
+
+        // --- Lighting ---
+        const ambientLight = new THREE.AmbientLight(0x404060, 0.55);
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xfff5e6, 1.2);
+        sunLight.position.set(5, 12, 8);
+        sunLight.castShadow = true;
+        sunLight.receiveShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        const d = 15;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        sunLight.shadow.camera.near = 1;
+        sunLight.shadow.camera.far = 30;
+        sunLight.shadow.bias = -0.0005;
+        sunLight.shadow.normalBias = 0.02;
+        scene.add(sunLight);
+
+        const fillLight1 = new THREE.PointLight(0x4466ff, 0.5);
+        fillLight1.position.set(-4, 5, 6);
+        scene.add(fillLight1);
+
+        const fillLight2 = new THREE.PointLight(0xff9966, 0.4);
+        fillLight2.position.set(6, 3, -5);
+        scene.add(fillLight2);
+
+        const backLight = new THREE.PointLight(0x88aaff, 0.3);
+        backLight.position.set(-2, 4, -10);
+        scene.add(backLight);
+
+        const rimLight = new THREE.PointLight(0xccddff, 0.3);
+        rimLight.position.set(-3, 5, -8);
+        scene.add(rimLight);
+
+        // --- Helpers & Environment ---
+        const gridHelper = new THREE.GridHelper(30, 20, 0x88aaff, 0x334466);
+        gridHelper.position.y = -0.01;
+        scene.add(gridHelper);
+
+        const groundGeometry = new THREE.CircleGeometry(20, 32);
+        const groundMaterial = new THREE.MeshStandardMaterial({
+            color: 0x1a2b3c,
+            transparent: true,
+            opacity: 0.25,
+            side: THREE.DoubleSide
+        });
+        const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+        ground.rotation.x = -Math.PI / 2;
+        ground.position.y = 0;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        // Optional axes helper (commented)
+        // const axesHelper = new THREE.AxesHelper(8);
+        // scene.add(axesHelper);
+
+        // --- Model Management ---
+        const loader = new GLTFLoader();
+        const loadingStatusEl = document.getElementById('loading-status');
+        const infoEl = document.getElementById('info');
+        const statusBadge = document.getElementById('status-badge');
+        const fileInput = document.getElementById('file-input');
+
+        let currentModel = null;
+
+        // Function to process and add model to scene
+        function processAndAddModel(gltf, fileName) {
+            // Remove previous model if exists
+            if (currentModel) {
+                scene.remove(currentModel);
+                currentModel = null;
+            }
+
+            const model = gltf.scene;
+
+            // Compute bounding box for auto-scale and centering
+            const box = new THREE.Box3().setFromObject(model);
+            const center = box.getCenter(new THREE.Vector3());
+            const size = box.getSize(new THREE.Vector3());
+
+            const maxDim = Math.max(size.x, size.y, size.z);
+            const scaleFactor = 6 / maxDim;
+            model.scale.set(scaleFactor, scaleFactor, scaleFactor);
+
+            // Recalculate after scaling
+            box.setFromObject(model);
+            const newCenter = box.getCenter(new THREE.Vector3());
+
+            // Position model so it sits on ground plane (y=0)
+            model.position.x = -newCenter.x;
+            model.position.y = -box.min.y * scaleFactor;
+            model.position.z = -newCenter.z;
+
+            // Enable shadows
+            model.traverse((node) => {
+                if (node.isMesh) {
+                    node.castShadow = true;
+                    node.receiveShadow = true;
+                    if (node.material) {
+                        if (Array.isArray(node.material)) {
+                            node.material.forEach(mat => { if (mat) mat.needsUpdate = true; });
+                        } else {
+                            node.material.needsUpdate = true;
+                        }
+                    }
+                }
+            });
+
+            scene.add(model);
+            currentModel = model;
+
+            // Update controls target
+            const modelHeight = size.y * scaleFactor;
+            controls.target.set(0, modelHeight * 0.4, 0);
+
+            // Update UI
+            loadingStatusEl.style.opacity = '0';
+            infoEl.innerHTML = `Loaded: ${fileName}`;
+            infoEl.style.borderLeftColor = '#44ff88';
+            statusBadge.textContent = '✓ Loaded';
+            statusBadge.style.color = '#8bc34a';
+
+            console.log(`Model loaded: ${fileName}`);
+        }
+
+        // --- File Input Handler (FileReader + GLTFLoader.parse) ---
+        fileInput.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const fileName = file.name;
+
+            // Update UI for loading state
+            loadingStatusEl.style.opacity = '1';
+            loadingStatusEl.textContent = `Loading ${fileName}...`;
+            infoEl.innerHTML = `Loading ${fileName}...`;
+            infoEl.style.borderLeftColor = '#ffaa00';
+            statusBadge.textContent = 'Loading...';
+            statusBadge.style.color = '#ffaa00';
+
+            const reader = new FileReader();
+
+            reader.onload = (e) => {
+                const arrayBuffer = e.target.result;
+
+                // Parse the GLB/GLTF data
+                loader.parse(arrayBuffer, '', (gltf) => {
+                    processAndAddModel(gltf, fileName);
+                    loadingStatusEl.textContent = 'Model ready';
+                    setTimeout(() => {
+                        loadingStatusEl.style.opacity = '0';
+                    }, 800);
+                }, (error) => {
+                    // Parse error
+                    console.error('Parse error:', error);
+                    loadingStatusEl.textContent = `Error: ${error.message}`;
+                    loadingStatusEl.style.background = 'rgba(200, 40, 40, 0.9)';
+                    infoEl.innerHTML = `Failed to load: ${fileName}`;
+                    infoEl.style.borderLeftColor = '#ff4444';
+                    statusBadge.textContent = '✗ Error';
+                    statusBadge.style.color = '#ff6666';
+
+                    setTimeout(() => {
+                        loadingStatusEl.style.background = 'rgba(0,0,0,0.6)';
+                    }, 2000);
+                });
+            };
+
+            reader.onerror = () => {
+                console.error('File read error');
+                loadingStatusEl.textContent = 'Error reading file';
+                loadingStatusEl.style.background = 'rgba(200, 40, 40, 0.9)';
+                infoEl.innerHTML = 'Failed to read file';
+                statusBadge.textContent = '✗ Read Error';
+            };
+
+            reader.readAsArrayBuffer(file);
+        });
+
+        // Clear input so same file can be selected again if needed (optional)
+        fileInput.addEventListener('click', function () {
+            this.value = null;
+        });
+
+        // --- Animation Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        // --- Window Resize ---
+        window.addEventListener('resize', onWindowResize, false);
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        console.log('3D Viewer ready. Use the "Choose GLB File" button to load a model.');
+    </script>
+</body>
+</html>
